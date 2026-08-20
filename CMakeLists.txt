@@ -139,6 +139,8 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 file(GLOB SOURCE *.cpp )
 
+set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin/")
+
 # Asset and shader path selection
 if(RESOURCE_INSTALL_DIR)
 	add_definitions(-DVK_EXAMPLE_ASSETS_DIR=\"${RESOURCE_INSTALL_DIR}/\")
@@ -146,9 +148,28 @@ if(RESOURCE_INSTALL_DIR)
 	install(DIRECTORY assets/ DESTINATION ${RESOURCE_INSTALL_DIR}/)
 	install(DIRECTORY shaders/ DESTINATION ${RESOURCE_INSTALL_DIR}/shaders/)
 else()
-	if(NOT USE_RELATIVE_ASSET_PATH)
-		add_definitions(-DVK_EXAMPLE_ASSETS_DIR=\"${CMAKE_SOURCE_DIR}/assets/\")
-		add_definitions(-DVK_EXAMPLE_SHADERS_DIR=\"${CMAKE_SOURCE_DIR}/shaders/\")
+	# Multi-config generators (Visual Studio, Xcode) place executables in bin/$<CONFIG>/
+	# Single-config generators (Ninja, Makefiles) place them in bin/
+	get_property(_is_multi_config GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
+	if(_is_multi_config)
+		set(VK_EXAMPLE_RUNTIME_DIR "${CMAKE_BINARY_DIR}/bin/$<CONFIG>")
+	else()
+		set(VK_EXAMPLE_RUNTIME_DIR "${CMAKE_BINARY_DIR}/bin")
+	endif()
+	set(VK_EXAMPLE_ASSETS_DIR "${VK_EXAMPLE_RUNTIME_DIR}/assets/")
+	set(VK_EXAMPLE_SHADERS_DIR "${VK_EXAMPLE_RUNTIME_DIR}/shaders/")
+
+	add_custom_target(copy_assets_shaders ALL
+		COMMAND ${CMAKE_COMMAND} -E copy_directory
+			"${CMAKE_SOURCE_DIR}/assets" "${VK_EXAMPLE_RUNTIME_DIR}/assets"
+		COMMAND ${CMAKE_COMMAND} -E copy_directory
+			"${CMAKE_SOURCE_DIR}/shaders" "${VK_EXAMPLE_RUNTIME_DIR}/shaders"
+		COMMENT "Copying assets and shaders next to executables"
+	)
+
+	if(USE_RELATIVE_ASSET_PATH)
+		add_definitions(-DVK_EXAMPLE_ASSETS_DIR=\"./assets/\")
+		add_definitions(-DVK_EXAMPLE_SHADERS_DIR=\"./shaders/\")
 	endif()
 endif()
 
@@ -176,7 +197,18 @@ ELSE(WIN32)
 	link_libraries(${XCB_LIBRARIES} ${Vulkan_LIBRARY} ${Vulkan_LIBRARY} ${DIRECTFB_LIBRARIES} ${WAYLAND_CLIENT_LIBRARIES} ${CMAKE_THREAD_LIBS_INIT})
 ENDIF(WIN32)
 
-set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin/")
-
 add_subdirectory(base)
 add_subdirectory(examples)
+
+if(NOT RESOURCE_INSTALL_DIR)
+	add_dependencies(base copy_assets_shaders)
+	if(NOT USE_RELATIVE_ASSET_PATH)
+		# Paths may contain $<CONFIG>; apply on the target so generator expressions work
+		target_compile_definitions(base PUBLIC
+			"VK_EXAMPLE_ASSETS_DIR=\"${VK_EXAMPLE_ASSETS_DIR}\""
+			"VK_EXAMPLE_SHADERS_DIR=\"${VK_EXAMPLE_SHADERS_DIR}\""
+		)
+	endif()
+endif()
+
+
